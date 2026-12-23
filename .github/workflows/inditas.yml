@@ -2,7 +2,7 @@ name: Oracle Minecraft gep inditasa
 
 on:
   schedule:
-    - cron: "*/15 * * * *"   # 15 percenkent (a GitHub ezt nehany perccel kesleltetheti)
+    - cron: "7,22,37,52 * * * *"   # 15 percenkent, kevesbe zsufolt percekben
   workflow_dispatch:          # kezzel is inditható az Actions fulon
 
 concurrency:
