@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 10
     env:
       OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+      SUPPRESS_LABEL_WARNING: "True"
       C: ${{ secrets.OCI_TENANCY }}
     steps:
       - uses: actions/checkout@v4
