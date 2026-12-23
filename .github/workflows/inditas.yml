@@ -1,0 +1,80 @@
+name: Oracle Minecraft gep inditasa
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # 15 percenkent (a GitHub ezt nehany perccel kesleltetheti)
+  workflow_dispatch:          # kezzel is inditható az Actions fulon
+
+concurrency:
+  group: launch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  actions: write
+
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+      C: ${{ secrets.OCI_TENANCY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: OCI CLI telepitese
+        run: pip install --quiet oci-cli
+
+      - name: OCI beallitas
+        env:
+          OCI_KEY: ${{ secrets.OCI_KEY }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+        run: |
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_KEY" > ~/.oci/key.pem
+          chmod 600 ~/.oci/key.pem
+          {
+            echo "[DEFAULT]"
+            echo "user=$OCI_USER"
+            echo "fingerprint=$OCI_FINGERPRINT"
+            echo "tenancy=$C"
+            echo "region=$OCI_REGION"
+            echo "key_file=$HOME/.oci/key.pem"
+          } > ~/.oci/config
+          chmod 600 ~/.oci/config
+
+      - name: Gep inditasa (egy probalkozas)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          EX=$(oci compute instance list -c "$C" --display-name minecraft --query 'length(data[?"lifecycle-state"!=`TERMINATED`])' --raw-output 2>/dev/null)
+          if [ -n "$EX" ] && [ "$EX" != "0" ]; then
+            echo "Mar van minecraft gep, nincs teendo. Az idozitot kikapcsolom."
+            gh workflow disable inditas.yml -R "$GITHUB_REPOSITORY" || true
+            exit 0
+          fi
+          VCN=$(oci network vcn list -c "$C" --display-name mc-vcn --query 'data[0].id' --raw-output)
+          SUB=$(oci network subnet list -c "$C" --vcn-id "$VCN" --display-name mc-subnet --query 'data[0].id' --raw-output)
+          IMG=$(oci compute image list -c "$C" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" --shape VM.Standard.A1.Flex --sort-by TIMECREATED --sort-order DESC --query 'data[0].id' --raw-output)
+          base64 -d userdata.b64 > ud.gz
+          OK=0
+          for AD in $(oci iam availability-domain list -c "$C" --query 'data[].name' --raw-output | tr -d '[]",'); do
+            echo "Probalkozas: $AD"
+            if oci compute instance launch -c "$C" --availability-domain "$AD" --shape VM.Standard.A1.Flex \
+                 --shape-config '{"ocpus":2,"memoryInGBs":12}' --image-id "$IMG" --subnet-id "$SUB" \
+                 --assign-public-ip true --display-name minecraft --ssh-authorized-keys-file mc.pub \
+                 --user-data-file ud.gz --boot-volume-size-in-gbs 50 > /dev/null 2> e.txt; then
+              OK=1; break
+            fi
+            grep -o '"message": "[^"]*"' e.txt || tail -c 300 e.txt
+          done
+          if [ "$OK" = "1" ]; then
+            echo "SIKER: a minecraft gep letrejott!"
+            gh issue create -R "$GITHUB_REPOSITORY" --title "Kesz: elindult a Minecraft gep" \
+              --body "Az Oracle-ben letrejott a minecraft gep. A publikus IP a konzolban latszik (Compute > Instances > minecraft)." || true
+            gh workflow disable inditas.yml -R "$GITHUB_REPOSITORY" || true
+          fi
