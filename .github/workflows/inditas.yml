@@ -17,7 +17,7 @@ permissions:
 jobs:
   launch:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 355
     env:
       OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
       SUPPRESS_LABEL_WARNING: "True"
@@ -48,7 +48,7 @@ jobs:
           } > ~/.oci/config
           chmod 600 ~/.oci/config
 
-      - name: Gep inditasa (egy probalkozas)
+      - name: Gep inditasa (folyamatos probalkozas ~5,5 oran at)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -62,9 +62,14 @@ jobs:
           SUB=$(oci network subnet list -c "$C" --vcn-id "$VCN" --display-name mc-subnet --query 'data[0].id' --raw-output)
           IMG=$(oci compute image list -c "$C" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" --shape VM.Standard.A1.Flex --sort-by TIMECREATED --sort-order DESC --query 'data[0].id' --raw-output)
           base64 -d userdata.b64 > ud.gz
+          ADS=$(oci iam availability-domain list -c "$C" --query 'data[].name' --raw-output | tr -d '[]",')
           OK=0
-          for AD in $(oci iam availability-domain list -c "$C" --query 'data[].name' --raw-output | tr -d '[]",'); do
-            echo "Probalkozas: $AD"
+          END=$(( $(date +%s) + 330*60 ))
+          n=0
+          while [ "$OK" = "0" ] && [ $(date +%s) -lt $END ]; do
+          n=$((n+1))
+          for AD in $ADS; do
+            echo "#$n $(date +%T) $AD"
             if oci compute instance launch -c "$C" --availability-domain "$AD" --shape VM.Standard.A1.Flex \
                  --shape-config '{"ocpus":2,"memoryInGBs":12}' --image-id "$IMG" --subnet-id "$SUB" \
                  --assign-public-ip true --display-name minecraft --ssh-authorized-keys-file mc.pub \
@@ -73,9 +78,15 @@ jobs:
             fi
             grep -o '"message": "[^"]*"' e.txt || tail -c 300 e.txt
           done
+          [ "$OK" = "0" ] && sleep 90
+          done
           if [ "$OK" = "1" ]; then
             echo "SIKER: a minecraft gep letrejott!"
             gh issue create -R "$GITHUB_REPOSITORY" --title "Kesz: elindult a Minecraft gep" \
               --body "Az Oracle-ben letrejott a minecraft gep. A publikus IP a konzolban latszik (Compute > Instances > minecraft)." || true
             gh workflow disable inditas.yml -R "$GITHUB_REPOSITORY" || true
+          fi
+          if [ "$OK" = "0" ]; then
+            echo "Lejart az ido, ujrainditom magamat."
+            gh workflow run inditas.yml -R "$GITHUB_REPOSITORY" --ref main || true
           fi
